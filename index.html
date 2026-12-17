@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>방구석 바둑</title>
+<style>
+:root{--bg:#f4efe6;--card:#fff;--ink:#22201c;--sub:#777064;--line:#ded6c8;--acc:#2f6f5a}
+@media(prefers-color-scheme:dark){:root{--bg:#1c1b19;--card:#282623;--ink:#eee9df;--sub:#a29b8e;--line:#3d3a34;--acc:#6fbfa0}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:-apple-system,"Apple SD Gothic Neo","Malgun Gothic",sans-serif}
+header{display:flex;align-items:center;justify-content:space-between;padding:10px 14px;max-width:1060px;margin:auto}
+h1{font-size:20px;margin:0}
+main{display:flex;flex-wrap:wrap;gap:14px;justify-content:center;padding:0 10px 30px;max-width:1060px;margin:auto}
+#wrap{width:min(96vw,82vh,680px)}
+canvas{width:100%;display:block;border-radius:10px;touch-action:manipulation;cursor:pointer}
+aside{flex:1;min-width:260px;max-width:360px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:10px}
+button,select,input{font:inherit;color:inherit}
+button{background:var(--card);border:1px solid var(--line);border-radius:9px;padding:9px 12px;cursor:pointer}
+button.main{background:var(--acc);border-color:var(--acc);color:#fff}
+button:disabled{opacity:.4;cursor:default}
+.btns{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+#status{font-weight:700;margin-bottom:6px}
+.sub{color:var(--sub);font-size:13px}
+#bar{height:14px;border-radius:7px;background:#e9e7e2;overflow:hidden;border:1px solid var(--line);margin:6px 0}
+#fill{height:100%;width:50%;background:#1b1b1b;transition:width .4s}
+dialog{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:14px;width:min(92vw,420px);padding:18px}
+dialog::backdrop{background:#0008}
+dialog label{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:7px 0}
+dialog select,dialog input[type=number]{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:5px 8px;width:170px}
+dialog input[type=checkbox]{width:20px;height:20px}
+</style>
+</head>
+<body>
+<header><h1>방구석 바둑</h1><button id="openSet">⚙️ 설정 · 새 대국</button></header>
+<main>
+ <div id="wrap"><canvas id="board" aria-label="바둑판"></canvas></div>
+ <aside>
+  <div class="card"><div id="status"></div><div class="sub" id="caps"></div></div>
+  <div class="card" id="wrCard"><div class="sub" id="wrText">판세</div><div id="bar"><div id="fill"></div></div></div>
+  <div class="card btns">
+   <button id="hint">추천수</button><button id="undo">무르기</button>
+   <button id="pass">패스</button><button id="resign">항복</button>
+  </div>
+  <div class="card sub" id="msg">빈 점을 눌러 두세요. 면적 계산(중국식)이에요.</div>
+ </aside>
+</main>
+<dialog id="dlg">
+ <form method="dialog">
+  <h3 style="margin-top:0">설정</h3>
+  <label>바둑판 <select id="s_size"><option value="9">9줄 (빠른 판)</option><option value="13">13줄</option><option value="19">19줄 (정식)</option></select></label>
+  <label>AI 실력 <select id="s_level"><option value="300">쉬움</option><option value="1500">보통</option><option value="5000">어려움 (생각 김)</option></select></label>
+  <label>내 돌 <select id="s_color"><option value="1">흑 (먼저)</option><option value="2">백</option></select></label>
+  <label>접바둑 (흑이 미리 놓기) <select id="s_handi"></select></label>
+  <label>덤 (백에게) <input id="s_komi" type="number" step="0.5" min="0" max="20"></label>
+  <label>AI가 질 것 같으면 기권 <select id="s_resign"><option value="0">끝까지 둠</option><option value="0.05">승률 5% 아래</option><option value="0.1">승률 10% 아래</option><option value="0.2">승률 20% 아래</option></select></label>
+  <label>판세 막대 보기 <input id="s_bar" type="checkbox"></label>
+  <label>좌표 보기 <input id="s_coord" type="checkbox"></label>
+  <label>돌 소리 <input id="s_sound" type="checkbox"></label>
+  <p class="sub">판 크기·돌 색·접바둑·덤은 <b>새 대국</b>부터 적용돼요. 설정은 이 브라우저에 저장돼요.</p>
+  <div class="btns"><button value="save">저장하고 계속</button><button value="new" class="main">새 대국</button></div>
+ </form>
+</dialog>
+
+<script id="engine" type="text/js-worker">
+// 규칙 + AI (몬테카를로 트리 탐색). 화면과 작업자(Worker)가 같이 씀
+const EMPTY=0,BLACK=1,WHITE=2,PASS=-1;
+const NB={},DG={};
+function tables(n){if(NB[n])return;NB[n]=[];DG[n]=[];for(let p=0;p<n*n;p++){const x=p%n,y=p/n|0,f=(l)=>l.filter(([a,b])=>a>=0&&b>=0&&a<n&&b<n).map(([a,b])=>b*n+a);
+ NB[n][p]=f([[x-1,y],[x+1,y],[x,y-1],[x,y+1]]);DG[n][p]=f([[x-1,y-1],[x+1,y-1],[x-1,y+1],[x+1,y+1]])}}
+function group(b,n,p){const c=b[p],st=[p],g=[p],seen=new Set([p]),libs=new Set();while(st.length){for(const q of NB[n][st.pop()]){if(b[q]===EMPTY)libs.add(q);else if(b[q]===c&&!seen.has(q)){seen.add(q);st.push(q);g.push(q)}}}return{g,libs}}
+function hasLib(b,n,p){const c=b[p],st=[p],seen=new Set([p]);while(st.length){for(const q of NB[n][st.pop()]){if(b[q]===EMPTY)return true;if(b[q]===c&&!seen.has(q)){seen.add(q);st.push(q)}}}return false}
+// 둘 수 있으면 {ko, caps}, 못 두면 null (판 b 를 바꿈)
+function play(b,n,p,c,ko){if(b[p]!==EMPTY||p===ko)return null;const o=3-c;b[p]=c;let dead=[];
+ for(const q of NB[n][p])if(b[q]===o&&!hasLib(b,n,q)){const g=group(b,n,q).g;for(const s of g)b[s]=EMPTY;dead=dead.concat(g)}
+ if(!dead.length&&!hasLib(b,n,p)){b[p]=EMPTY;return null}
+ let newKo=-9;if(dead.length===1){const me=group(b,n,p);if(me.g.length===1&&me.libs.size===1)newKo=dead[0]}
+ return{ko:newKo,caps:dead.length}}
+function isEye(b,n,p,c){for(const q of NB[n][p])if(b[q]!==c)return false;let bad=0;for(const q of DG[n][p])if(b[q]===3-c)bad++;return DG[n][p].length<4?bad===0:bad<2}
+function score(b,n){let black=0,white=0;const seen=new Uint8Array(n*n),own=new Uint8Array(n*n);
+ for(let p=0;p<n*n;p++){if(b[p]){own[p]=b[p];continue}if(seen[p])continue;const st=[p],reg=[p];seen[p]=1;let mask=0;
+  while(st.length)for(const q of NB[n][st.pop()]){if(b[q])mask|=b[q];else if(!seen[q]){seen[q]=1;st.push(q);reg.push(q)}}
+  if(mask===1||mask===2)for(const s of reg)own[s]=mask}
+ for(const v of own){if(v===1)black++;else if(v===2)white++}return{black,white,own}}
+// 무작위로 끝까지 둬 보기. 잡을 수 있으면 잡고, 단수에 몰리면 살리려 함
+function rollout(b,n,c,ko,last,amaf){let passes=0,moves=0;const max=n*n*2,empty=[];for(let p=0;p<n*n;p++)if(!b[p])empty.push(p);
+ while(passes<2&&moves++<max){let mv=PASS,r=null;
+  if(last>=0&&Math.random()<0.85){const urgent=[];
+   if(b[last]===3-c){const g=group(b,n,last);if(g.libs.size===1)urgent.push(...g.libs)}
+   for(const q of NB[n][last])if(b[q]===c){const g=group(b,n,q);if(g.libs.size===1)urgent.push(...g.libs)}
+   for(const u of urgent){if(isEye(b,n,u,c))continue;const t=b.slice(),res=play(t,n,u,c,ko);if(res&&(res.caps||group(t,n,u).libs.size>1)){mv=u;r=play(b,n,u,c,ko);break}}}
+  if(mv===PASS)for(let k=empty.length;k>0;k--){const i=Math.random()*k|0,p=empty[i];empty[i]=empty[k-1];empty[k-1]=p;
+   if(b[p]||isEye(b,n,p,c))continue;r=play(b,n,p,c,ko);if(!r)continue;
+   if(!r.caps&&group(b,n,p).libs.size===1&&Math.random()<0.9){b[p]=EMPTY;r=null;continue}mv=p;break}
+  if(mv===PASS){passes++;ko=-9}else{passes=0;ko=r.ko;if(amaf&&!amaf[mv])amaf[mv]=c;const i=empty.indexOf(mv);if(i>=0){empty[i]=empty[empty.length-1];empty.pop()}
+   if(r.caps){empty.length=0;for(let p=0;p<n*n;p++)if(!b[p])empty.push(p)}}
+  last=mv;c=3-c}}
+function candidates(b,n,c,ko){const out=[],stones=b.some(v=>v);
+ for(let p=0;p<n*n;p++){if(b[p]||p===ko||isEye(b,n,p,c))continue;const t=b.slice();if(!play(t,n,p,c,ko))continue;
+  if(stones){const x=p%n,y=p/n|0;let near=false;for(let dy=-2;dy<=2&&!near;dy++)for(let dx=-2;dx<=2;dx++){const a=x+dx,d=y+dy;if(a>=0&&d>=0&&a<n&&d<n&&b[d*n+a]){near=true;break}}
+   const line=Math.min(x,y,n-1-x,n-1-y);if(!near&&(line<2||line>4))continue}
+  out.push(p)}
+ return out}
+// 처음 값: 3·4선, 따내기, 단수 살리기는 좋게 / 1·2선 빈 곳은 나쁘게
+function prior(b,n,p,c){const x=p%n,y=p/n|0,line=Math.min(x,y,n-1-x,n-1-y);let v=0.5,w=8;
+ const lone=NB[n][p].every(q=>!b[q])&&DG[n][p].every(q=>!b[q]);
+ if(lone){if(line===0){v=0.15;w=20}else if(line===1){v=0.3;w=15}else if(line<=3){v=0.65;w=15}}
+ const t=b.slice(),r=play(t,n,p,c,-9);
+ if(r){if(r.caps){v=0.85;w=25}else if(group(t,n,p).libs.size===1){v=0.1;w=25}
+  else for(const q of NB[n][p])if(b[q]===c&&group(b,n,q).libs.size===1){v=0.8;w=20}}
+ return{v,w}}
+function node(mv){return{mv,n:0,w:0,rn:0,rw:0,kids:null}}
+function expand(nd,b,n,c,ko){nd.kids=candidates(b,n,c,ko).map(p=>{const k=node(p),pr=prior(b,n,p,c);k.rn=pr.w;k.rw=pr.w*pr.v;return k})}
+function search(board,n,c,ko,komi,sims,maxMs){tables(n);const root=node(PASS);expand(root,board,n,c,ko);const t0=Date.now();let done=0,blackWins=0;const own=new Float32Array(n*n);
+ for(;done<sims&&(done<100||Date.now()-t0<maxMs);done++){const b=board.slice(),path=[root],amaf=new Uint8Array(n*n);let nd=root,col=c,k=ko,last=PASS;
+  while(nd.kids&&nd.kids.length){let best=null,bv=-1;
+   for(const q of nd.kids){const beta=q.rn/(q.rn+q.n+q.rn*q.n/1000+1e-9);const v=(1-beta)*(q.n?q.w/q.n:0.5)+beta*(q.rn?q.rw/q.rn:0.5)+0.15*Math.sqrt(Math.log(nd.n+1)/(q.n+1))+Math.random()*1e-4;if(v>bv){bv=v;best=q}}
+   const r=play(b,n,best.mv,col,k);if(!r){nd.kids.splice(nd.kids.indexOf(best),1);continue}
+   k=r.ko;last=best.mv;if(!amaf[last])amaf[last]=col;nd=best;path.push(nd);col=3-col;if(nd.n===0)break}
+  if(!nd.kids&&nd.n>0){expand(nd,b,n,col,k)}
+  rollout(b,n,col,k,last,amaf);const s=score(b,n),win=s.black>s.white+komi?1:2;if(win===1)blackWins++;for(let p=0;p<n*n;p++)own[p]+=s.own[p]===1?1:s.own[p]===2?-1:0;
+  let who=c;for(let d=0;d<path.length;d++){const x=path[d];x.n++;if(d>0&&win===3-who)x.w++;
+   if(x.kids)for(const q of x.kids)if(amaf[q.mv]===who){q.rn++;if(win===who)q.rw++}
+   if(d>0)who=3-who}}
+ const stats=root.kids.filter(q=>q.n).sort((a,b)=>b.n-a.n).map(q=>({mv:q.mv,rate:q.w/q.n,visits:q.n}));
+ for(let p=0;p<n*n;p++)own[p]/=done||1;
+ return{best:stats.length?stats[0].mv:PASS,top:stats.slice(0,3),blackRate:done?blackWins/done:0.5,own,done}}
+if(typeof window==="undefined")onmessage=e=>{const m=e.data;postMessage({id:m.id,kind:m.kind,...search(m.board,m.n,m.color,m.ko,m.komi,m.sims,m.maxMs)})};
+</script>
+<script>
+const src=document.getElementById("engine").textContent;
+eval.call(null,src.replace("const EMPTY","var EMPTY").replace("const NB={},DG={};","var NB={},DG={};"));
+let worker=new Worker(URL.createObjectURL(new Blob([src],{type:"text/javascript"})));
+const $=id=>document.getElementById(id),cv=$("board"),ctx=cv.getContext("2d");
+const DEF={size:9,level:1500,color:1,handi:0,komi:6.5,resign:0.1,bar:true,coord:true,sound:true};
+let cfg={...DEF};try{cfg={...DEF,...JSON.parse(localStorage.getItem("bgs_baduk")||"{}")}}catch(e){}
+let G,jobId=0,thinking=false,hints=[],low=0,actx;
+const LET="ABCDEFGHJKLMNOPQRST";
+const name=c=>c===1?"흑":"백";
+function hoshi(n){const a=n<13?2:3,z=n-1-a,m=n>>1;return[[z,a],[a,z],[z,z],[a,a],[a,m],[z,m],[m,a],[m,z],[m,m]].map(([x,y])=>y*n+x)}
+function newGame(){const n=+cfg.size;tables(n);worker.terminate();worker=new Worker(URL.createObjectURL(new Blob([src],{type:"text/javascript"})));worker.onmessage=onAI;
+ G={n,me:+cfg.color,komi:+cfg.komi,board:new Array(n*n).fill(0),turn:1,ko:-9,last:-9,passes:0,caps:[0,0,0],moves:0,over:"",hist:[],rate:0.5,dead:null};
+ const h=+cfg.handi;if(h>1){const pts=hoshi(n);let use=pts.slice(0,h);if(h===5||h===7)use=pts.slice(0,h-1).concat(pts[8]);for(const p of use)G.board[p]=1;G.turn=2;G.komi=0.5}
+ jobId++;thinking=false;hints=[];low=0;msg("새 대국이에요. "+(G.me===1?"흑":"백")+"을 잡았어요.");refresh();maybeAI()}
+function msg(t){$("msg").textContent=t}
+function snap(){G.hist.push({board:G.board.slice(),turn:G.turn,ko:G.ko,last:G.last,passes:G.passes,caps:G.caps.slice(),moves:G.moves,rate:G.rate})}
+function move(p){if(G.over)return false;if(p!==PASS){const t=G.board.slice(),r=play(t,G.n,p,G.turn,G.ko);if(!r)return false;snap();G.board=t;G.ko=r.ko;G.caps[G.turn]+=r.caps;G.passes=0;click(r.caps)}
+ else{snap();G.ko=-9;G.passes++}
+ G.last=p;G.turn=3-G.turn;G.moves++;hints=[];if(G.passes>=2)finish();return true}
+function click(caps){if(!cfg.sound)return;try{actx=actx||new AudioContext();const o=actx.createOscillator(),g=actx.createGain();o.frequency.value=caps?320:190;g.gain.setValueAtTime(.25,actx.currentTime);g.gain.exponentialRampToValueAtTime(.001,actx.currentTime+.09);o.connect(g).connect(actx.destination);o.start();o.stop(actx.currentTime+.1)}catch(e){}}
+function ask(kind){thinking=true;const level=+cfg.level;worker.postMessage({id:++jobId,kind,board:G.board,n:G.n,color:G.turn,ko:G.ko,komi:G.komi,sims:level,maxMs:level<=300?800:level<=1500?3000:9000});refresh()}
+function maybeAI(){if(!G.over&&G.turn!==G.me)setTimeout(()=>{if(!G.over&&G.turn!==G.me&&!thinking)ask("move")},250)}
+function onAI(e){const r=e.data;if(r.id!==jobId)return;thinking=false;
+ if(r.kind==="hint"){G.rate=r.blackRate;hints=r.top;msg(hints.length?"숫자 순서대로 추천이에요. 승률은 대략 값이에요.":"둘 만한 곳이 없어요. 패스해 보세요.");return refresh()}
+ if(r.kind==="dead"){G.dead=new Set();for(let p=0;p<G.board.length;p++){const c=G.board[p];if(c&&(c===1?r.own[p]<-0.4:r.own[p]>0.4))G.dead.add(p)}return count()}
+ G.rate=r.blackRate;const mine=G.turn===1?r.blackRate:1-r.blackRate;
+ low=(+cfg.resign>0&&G.moves>G.n*2&&mine<+cfg.resign)?low+1:0;
+ if(low>=3){G.over="AI 기권. "+name(G.me)+"(나) 승리!";msg(G.over);return refresh()}
+ if(G.passes===1&&mine>0.6){move(PASS);return}
+ const worthless=r.best===PASS||(G.passes===1&&settled(r.own));
+ if(worthless){move(PASS);msg("AI가 패스했어요."+(G.over?"":" 더 둘 곳이 없으면 패스를 누르세요."))}else{move(r.best);msg("AI: "+label(r.best))}
+ refresh()}
+function settled(own){let open=0;for(const v of own)if(Math.abs(v)<0.5)open++;return open<=G.n/3}
+const label=p=>LET[p%G.n]+(G.n-(p/G.n|0));
+function finish(){G.over="계가 중…";jobId++;thinking=true;worker.postMessage({id:jobId,kind:"dead",board:G.board,n:G.n,color:G.turn,ko:-9,komi:G.komi,sims:600,maxMs:6000});refresh()}
+function count(){thinking=false;const b=G.board.map((c,p)=>G.dead.has(p)?0:c),s=score(b,G.n),w=s.white+G.komi,d=s.black-w;G.own=s.own;
+ G.over=(d>0?"흑":"백")+" "+Math.abs(d)+"집 승"+((d>0?1:2)===G.me?" (내 승리!)":" (AI 승)");
+ msg(`흑 ${s.black} · 백 ${s.white}+덤 ${G.komi}. 죽은 돌 판정(✕)이 틀리면 그 돌을 눌러 바꾸세요.`);refresh()}
+function refresh(){$("status").textContent=G.over||(thinking&&G.turn!==G.me?"AI 생각 중…":thinking?"추천수 찾는 중…":G.turn===G.me?"내 차례 ("+name(G.me)+")":"AI 차례");
+ $("caps").textContent=`${G.moves}수 · 따낸 돌: 흑 ${G.caps[1]} · 백 ${G.caps[2]} · 덤 ${G.komi}`;
+ $("wrCard").hidden=!cfg.bar;$("fill").style.width=(G.rate*100)+"%";$("wrText").textContent=`판세 (어림) 흑 ${Math.round(G.rate*100)}% · 백 ${100-Math.round(G.rate*100)}%`;
+ const my=!G.over&&!thinking&&G.turn===G.me;$("hint").disabled=$("pass").disabled=!my;$("resign").disabled=!!G.over;$("undo").disabled=!G.hist.length||thinking;draw()}
+function geom(){const W=cv.width,n=G.n,pad=W/(n+1)*(cfg.coord?1.05:0.75),gap=(W-2*pad)/(n-1);return{W,n,pad,gap,at:p=>[pad+(p%n)*gap,pad+(p/n|0)*gap]}}
+function draw(){const size=Math.round(cv.clientWidth*(devicePixelRatio||1))||600;if(cv.width!==size)cv.width=cv.height=size;const{W,n,pad,gap,at}=geom();
+ ctx.fillStyle="#dcb46c";ctx.fillRect(0,0,W,W);ctx.strokeStyle="#4a3615";ctx.lineWidth=Math.max(1,W/700);
+ for(let i=0;i<n;i++){const v=pad+i*gap;ctx.beginPath();ctx.moveTo(pad,v);ctx.lineTo(W-pad,v);ctx.moveTo(v,pad);ctx.lineTo(v,W-pad);ctx.stroke()}
+ const dot=(x,y,r,c)=>{ctx.fillStyle=c;ctx.beginPath();ctx.arc(x,y,r,0,7);ctx.fill()};
+ const stars=n===19?[3,9,15]:n===13?[3,6,9]:[2,4,6];for(const a of stars)for(const b of stars)if(n>9||(a===4)===(b===4))dot(pad+a*gap,pad+b*gap,gap*.09,"#4a3615");
+ ctx.textAlign="center";ctx.textBaseline="middle";
+ if(cfg.coord){ctx.fillStyle="#4a3615";ctx.font=`${gap*.32}px sans-serif`;for(let i=0;i<n;i++){ctx.fillText(LET[i],pad+i*gap,pad*.35);ctx.fillText(n-i,pad*.35,pad+i*gap)}}
+ for(let p=0;p<n*n;p++){const c=G.board[p];if(!c)continue;const[x,y]=at(p),r=gap*.46,g=ctx.createRadialGradient(x-r*.35,y-r*.35,r*.1,x,y,r);
+  g.addColorStop(0,c===1?"#666":"#fff");g.addColorStop(1,c===1?"#0c0c0c":"#cfcbc2");ctx.globalAlpha=G.dead&&G.dead.has(p)?.45:1;dot(x,y,r,g);ctx.globalAlpha=1;
+  if(G.dead&&G.dead.has(p)){ctx.fillStyle="#c0392b";ctx.font=`bold ${gap*.6}px sans-serif`;ctx.fillText("✕",x,y)}}
+ if(G.last>=0&&G.board[G.last]){const[x,y]=at(G.last);dot(x,y,gap*.12,G.board[G.last]===1?"#fff":"#111")}
+ if(G.own&&G.over)for(let p=0;p<n*n;p++)if(G.own[p]&&(!G.board[p]||G.dead.has(p))){const[x,y]=at(p);ctx.fillStyle=G.own[p]===1?"#000":"#fff";ctx.fillRect(x-gap*.11,y-gap*.11,gap*.22,gap*.22)}
+ hints.forEach((h,i)=>{const[x,y]=at(h.mv);dot(x,y,gap*.44,i?"#2f6f5acc":"#c0392bdd");ctx.fillStyle="#fff";ctx.font=`bold ${gap*.3}px sans-serif`;ctx.fillText(i+1,x,y-gap*.13);ctx.fillText(Math.round(h.rate*100)+"%",x,y+gap*.19)})}
+cv.addEventListener("click",e=>{const rc=cv.getBoundingClientRect(),{n,pad,gap}=geom(),k=cv.width/rc.width;
+ const x=Math.round(((e.clientX-rc.left)*k-pad)/gap),y=Math.round(((e.clientY-rc.top)*k-pad)/gap);if(x<0||y<0||x>=n||y>=n)return;const p=y*n+x;
+ if(G.over){if(G.dead&&!thinking&&G.board[p]){const g=group(G.board,n,p).g,off=G.dead.has(p);for(const s of g)off?G.dead.delete(s):G.dead.add(s);count()}return}
+ if(thinking||G.turn!==G.me)return;if(!move(p)){msg("거긴 둘 수 없어요 (이미 돌이 있거나, 자살수이거나, 패).");return}refresh();maybeAI()});
+$("pass").onclick=()=>{move(PASS);refresh();maybeAI()};
+$("hint").onclick=()=>ask("hint");
+$("resign").onclick=()=>{if(!confirm("정말 항복할까요?"))return;jobId++;thinking=false;G.over="항복. AI 승";msg(G.over);refresh()};
+$("undo").onclick=()=>{jobId++;thinking=false;let s;do{s=G.hist.pop();if(!s)break;Object.assign(G,s)}while(G.turn!==G.me&&G.hist.length);G.over="";G.dead=null;G.own=null;hints=[];low=0;msg("물렀어요.");refresh();maybeAI()};
+for(let i=0;i<=9;i++)if(i!==1)$("s_handi").add(new Option(i?i+"점":"없음",i));
+const KEYS=["size","level","color","handi","komi","resign","bar","coord","sound"];
+$("openSet").onclick=()=>{for(const k of KEYS){const el=$("s_"+k);el.type==="checkbox"?el.checked=cfg[k]:el.value=cfg[k]}$("dlg").returnValue="";$("dlg").showModal()};
+$("dlg").addEventListener("close",()=>{const v=$("dlg").returnValue;if(!v)return;for(const k of KEYS){const el=$("s_"+k);cfg[k]=el.type==="checkbox"?el.checked:+el.value}
+ try{localStorage.setItem("bgs_baduk",JSON.stringify(cfg))}catch(e){}v==="new"?newGame():refresh()});
+addEventListener("resize",draw);
+newGame();
+</script>
+</body>
+</html>
