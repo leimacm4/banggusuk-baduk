@@ -43,6 +43,7 @@ dialog input[type=checkbox]{width:20px;height:20px}
   <div class="card btns">
    <button id="hint">추천수</button><button id="undo">무르기</button>
    <button id="pass">패스</button><button id="resign">항복</button>
+   <button id="count" class="main" style="grid-column:1/3">계가 (지금 집 세기)</button>
   </div>
   <div class="card sub" id="msg">빈 점을 눌러 두세요. 면적 계산(중국식)이에요.</div>
  </aside>
@@ -171,7 +172,7 @@ function count(){thinking=false;const b=G.board.map((c,p)=>G.dead.has(p)?0:c),s=
 function refresh(){$("status").textContent=G.over||(thinking&&G.turn!==G.me?"AI 생각 중…":thinking?"추천수 찾는 중…":G.turn===G.me?"내 차례 ("+name(G.me)+")":"AI 차례");
  $("caps").textContent=`${G.moves}수 · 따낸 돌: 흑 ${G.caps[1]} · 백 ${G.caps[2]} · 덤 ${G.komi}`;
  $("wrCard").hidden=!cfg.bar;$("fill").style.width=(G.rate*100)+"%";$("wrText").textContent=`판세 (어림) 흑 ${Math.round(G.rate*100)}% · 백 ${100-Math.round(G.rate*100)}%`;
- const my=!G.over&&!thinking&&G.turn===G.me;$("hint").disabled=$("pass").disabled=!my;$("resign").disabled=!!G.over;$("undo").disabled=!G.hist.length||thinking;draw()}
+ const my=!G.over&&!thinking&&G.turn===G.me;$("hint").disabled=$("pass").disabled=!my;$("resign").disabled=!!G.over;$("count").disabled=!my;$("undo").disabled=!G.hist.length||thinking;draw()}
 function geom(){const W=cv.width,n=G.n,pad=W/(n+1)*(cfg.coord?1.05:0.75),gap=(W-2*pad)/(n-1);return{W,n,pad,gap,at:p=>[pad+(p%n)*gap,pad+(p/n|0)*gap]}}
 function draw(){const size=Math.round(cv.clientWidth*(devicePixelRatio||1))||600;if(cv.width!==size)cv.width=cv.height=size;const{W,n,pad,gap,at}=geom();
  ctx.fillStyle="#dcb46c";ctx.fillRect(0,0,W,W);ctx.strokeStyle="#4a3615";ctx.lineWidth=Math.max(1,W/700);
@@ -192,6 +193,7 @@ cv.addEventListener("click",e=>{const rc=cv.getBoundingClientRect(),{n,pad,gap}=
  if(thinking||G.turn!==G.me)return;if(!move(p)){msg("거긴 둘 수 없어요 (이미 돌이 있거나, 자살수이거나, 패).");return}refresh();maybeAI()});
 $("pass").onclick=()=>{move(PASS);refresh();maybeAI()};
 $("hint").onclick=()=>ask("hint");
+$("count").onclick=()=>{if(G.over||thinking||G.turn!==G.me)return;if(!confirm("지금 계가할까요?\n돌이 아직 위태로우면 결과가 어림값이에요. 더 둘 곳이 없을 때 누르세요."))return;hints=[];finish()};
 $("resign").onclick=()=>{if(!confirm("정말 항복할까요?"))return;jobId++;thinking=false;G.over="항복. AI 승";msg(G.over);refresh()};
 $("undo").onclick=()=>{jobId++;thinking=false;let s;do{s=G.hist.pop();if(!s)break;Object.assign(G,s)}while(G.turn!==G.me&&G.hist.length);G.over="";G.dead=null;G.own=null;hints=[];low=0;msg("물렀어요.");refresh();maybeAI()};
 for(let i=0;i<=9;i++)if(i!==1)$("s_handi").add(new Option(i?i+"점":"없음",i));
