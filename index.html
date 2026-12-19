@@ -142,7 +142,7 @@ const LET="ABCDEFGHJKLMNOPQRST";
 const name=c=>c===1?"흑":"백";
 function hoshi(n){const a=n<13?2:3,z=n-1-a,m=n>>1;return[[z,a],[a,z],[z,z],[a,a],[a,m],[z,m],[m,a],[m,z],[m,m]].map(([x,y])=>y*n+x)}
 function newGame(){const n=+cfg.size;tables(n);worker.terminate();worker=new Worker(URL.createObjectURL(new Blob([src],{type:"text/javascript"})));worker.onmessage=onAI;
- G={n,me:+cfg.color,komi:+cfg.komi,board:new Array(n*n).fill(0),turn:1,ko:-9,last:-9,passes:0,caps:[0,0,0],moves:0,over:"",hist:[],rate:0.5,dead:null};
+ G={n,me:+cfg.color,komi:+cfg.komi,board:new Array(n*n).fill(0),turn:1,ko:-9,last:-9,passes:0,caps:[0,0,0],moves:0,over:"",hist:[],rate:0.5,dead:null,banner:true,detail:""};
  const h=+cfg.handi;if(h>1){const pts=hoshi(n);let use=pts.slice(0,h);if(h===5||h===7)use=pts.slice(0,h-1).concat(pts[8]);for(const p of use)G.board[p]=1;G.turn=2;G.komi=0.5}
  jobId++;thinking=false;hints=[];low=0;msg("새 대국이에요. "+(G.me===1?"흑":"백")+"을 잡았어요.");refresh();maybeAI()}
 function msg(t){$("msg").textContent=t}
@@ -166,7 +166,7 @@ function onAI(e){const r=e.data;if(r.id!==jobId)return;thinking=false;
 function settled(own){let open=0;for(const v of own)if(Math.abs(v)<0.5)open++;return open<=G.n/3}
 const label=p=>LET[p%G.n]+(G.n-(p/G.n|0));
 function finish(){G.over="계가 중…";jobId++;thinking=true;worker.postMessage({id:jobId,kind:"dead",board:G.board,n:G.n,color:G.turn,ko:-9,komi:G.komi,sims:600,maxMs:6000});refresh()}
-function count(){thinking=false;const b=G.board.map((c,p)=>G.dead.has(p)?0:c),s=score(b,G.n),w=s.white+G.komi,d=s.black-w;G.own=s.own;
+function count(){thinking=false;const b=G.board.map((c,p)=>G.dead.has(p)?0:c),s=score(b,G.n),w=s.white+G.komi,d=s.black-w;G.own=s.own;G.banner=true;G.detail=`흑 ${s.black} · 백 ${s.white} + 덤 ${G.komi} = ${w}`;
  G.over=(d>0?"흑":"백")+" "+Math.abs(d)+"집 승"+((d>0?1:2)===G.me?" (내 승리!)":" (AI 승)");
  msg(`흑 ${s.black} · 백 ${s.white}+덤 ${G.komi}. 죽은 돌 판정(✕)이 틀리면 그 돌을 눌러 바꾸세요.`);refresh()}
 function refresh(){$("status").textContent=G.over||(thinking&&G.turn!==G.me?"AI 생각 중…":thinking?"추천수 찾는 중…":G.turn===G.me?"내 차례 ("+name(G.me)+")":"AI 차례");
@@ -186,8 +186,18 @@ function draw(){const size=Math.round(cv.clientWidth*(devicePixelRatio||1))||600
   if(G.dead&&G.dead.has(p)){ctx.fillStyle="#c0392b";ctx.font=`bold ${gap*.6}px sans-serif`;ctx.fillText("✕",x,y)}}
  if(G.last>=0&&G.board[G.last]){const[x,y]=at(G.last);dot(x,y,gap*.12,G.board[G.last]===1?"#fff":"#111")}
  if(G.own&&G.over)for(let p=0;p<n*n;p++)if(G.own[p]&&(!G.board[p]||G.dead.has(p))){const[x,y]=at(p);ctx.fillStyle=G.own[p]===1?"#000":"#fff";ctx.fillRect(x-gap*.11,y-gap*.11,gap*.22,gap*.22)}
- hints.forEach((h,i)=>{const[x,y]=at(h.mv);dot(x,y,gap*.44,i?"#2f6f5acc":"#c0392bdd");ctx.fillStyle="#fff";ctx.font=`bold ${gap*.3}px sans-serif`;ctx.fillText(i+1,x,y-gap*.13);ctx.fillText(Math.round(h.rate*100)+"%",x,y+gap*.19)})}
+ hints.forEach((h,i)=>{const[x,y]=at(h.mv);dot(x,y,gap*.44,i?"#2f6f5acc":"#c0392bdd");ctx.fillStyle="#fff";ctx.font=`bold ${gap*.3}px sans-serif`;ctx.fillText(i+1,x,y-gap*.13);ctx.fillText(Math.round(h.rate*100)+"%",x,y+gap*.19)});overlay()}
+function bannerRect(){const{W,gap}=geom(),w=W*.78,h=gap*2.6;return{x:(W-w)/2,y:(W-h)/2,w,h}}
+function overlay(){const{W,pad,gap}=geom();ctx.textAlign="center";ctx.textBaseline="middle";
+ if(!G.over&&G.moves>0){const s=score(G.board,G.n),w=s.white+G.komi,d=s.black-w,fs=gap*.34,t=`중간 집계(어림) 흑 ${s.black} · 백 ${s.white}+${G.komi} → ${d>0?"흑":"백"} ${Math.abs(d)}집 앞`;
+  ctx.font=`bold ${fs}px sans-serif`;const bw=Math.min(W*.96,ctx.measureText(t).width+fs*1.4),bh=fs*1.9,cx=W/2,cy=W-Math.max(pad*.4,bh*.6);
+  ctx.fillStyle="#000a";ctx.beginPath();ctx.roundRect(cx-bw/2,cy-bh/2,bw,bh,bh/2);ctx.fill();ctx.fillStyle="#fff";ctx.fillText(t,cx,cy)}
+ if(G.over&&G.banner){const r=bannerRect();ctx.fillStyle="#000c";ctx.beginPath();ctx.roundRect(r.x,r.y,r.w,r.h,gap*.4);ctx.fill();
+  ctx.fillStyle="#fff";ctx.font=`bold ${gap*.62}px sans-serif`;ctx.fillText(G.over,W/2,r.y+r.h*.34,r.w*.94);
+  if(G.detail){ctx.font=`${gap*.36}px sans-serif`;ctx.fillText(G.detail,W/2,r.y+r.h*.66,r.w*.94)}
+  ctx.fillStyle="#fffa";ctx.font=`${gap*.27}px sans-serif`;ctx.fillText("눌러서 닫기 (죽은 돌 고치려면 닫고 돌을 누르세요)",W/2,r.y+r.h*.88,r.w*.94)}}
 cv.addEventListener("click",e=>{const rc=cv.getBoundingClientRect(),{n,pad,gap}=geom(),k=cv.width/rc.width;
+ if(G.over&&G.banner){const r=bannerRect(),bx=(e.clientX-rc.left)*k,by=(e.clientY-rc.top)*k;if(bx>=r.x&&bx<=r.x+r.w&&by>=r.y&&by<=r.y+r.h){G.banner=false;draw();return}}
  const x=Math.round(((e.clientX-rc.left)*k-pad)/gap),y=Math.round(((e.clientY-rc.top)*k-pad)/gap);if(x<0||y<0||x>=n||y>=n)return;const p=y*n+x;
  if(G.over){if(G.dead&&!thinking&&G.board[p]){const g=group(G.board,n,p).g,off=G.dead.has(p);for(const s of g)off?G.dead.delete(s):G.dead.add(s);count()}return}
  if(thinking||G.turn!==G.me)return;if(!move(p)){msg("거긴 둘 수 없어요 (이미 돌이 있거나, 자살수이거나, 패).");return}refresh();maybeAI()});
@@ -195,7 +205,7 @@ $("pass").onclick=()=>{move(PASS);refresh();maybeAI()};
 $("hint").onclick=()=>ask("hint");
 $("count").onclick=()=>{if(G.over||thinking||G.turn!==G.me)return;if(!confirm("지금 계가할까요?\n돌이 아직 위태로우면 결과가 어림값이에요. 더 둘 곳이 없을 때 누르세요."))return;hints=[];finish()};
 $("resign").onclick=()=>{if(!confirm("정말 항복할까요?"))return;jobId++;thinking=false;G.over="항복. AI 승";msg(G.over);refresh()};
-$("undo").onclick=()=>{jobId++;thinking=false;let s;do{s=G.hist.pop();if(!s)break;Object.assign(G,s)}while(G.turn!==G.me&&G.hist.length);G.over="";G.dead=null;G.own=null;hints=[];low=0;msg("물렀어요.");refresh();maybeAI()};
+$("undo").onclick=()=>{jobId++;thinking=false;let s;do{s=G.hist.pop();if(!s)break;Object.assign(G,s)}while(G.turn!==G.me&&G.hist.length);G.over="";G.detail="";G.dead=null;G.own=null;hints=[];low=0;msg("물렀어요.");refresh();maybeAI()};
 for(let i=0;i<=9;i++)if(i!==1)$("s_handi").add(new Option(i?i+"점":"없음",i));
 const KEYS=["size","level","color","handi","komi","resign","bar","coord","sound"];
 $("openSet").onclick=()=>{for(const k of KEYS){const el=$("s_"+k);el.type==="checkbox"?el.checked=cfg[k]:el.value=cfg[k]}$("dlg").returnValue="";$("dlg").showModal()};
